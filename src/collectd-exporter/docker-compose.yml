@@ -1,0 +1,181 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Collectd Exporter for
+    # Prometheus (prometheus/
+    # collectd_exporter), packaged
+    # unmodified from the Prometheus
+    # project's official Docker Hub
+    # image prom/collectd-exporter,
+    # version-pinned to the v0.7.1
+    # tag for amd64 and arm64
+    # (verified from the Docker Hub
+    # API), not latest. The upstream
+    # README names this image.
+    # Licence: Apache-2.0 (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt);
+    # collectd and Prometheus are
+    # trademarks of their owners.
+    # It is a receiver-type
+    # exporter: your collectd
+    # instances push metrics to it
+    # with the write_http plugin
+    # (HTTP POST, JSON format) and
+    # it republishes them in
+    # Prometheus format at /metrics,
+    # in one container on this one
+    # port. No target address or
+    # credential is configured in
+    # this app, because collectd
+    # connects to it. Only the HTTP
+    # JSON push path is enabled;
+    # collectd's binary network
+    # protocol (UDP) is not
+    # published. Received values
+    # are held in memory only.
+    image: prom/collectd-exporter:v0.7.1
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is
+    # mounted at /data. On first
+    # start the wrapper seeds
+    # web.yml into it (mode 600, no
+    # users) and never overwrites
+    # it afterwards. Edit web.yml
+    # in the app data folder with
+    # the NAS file manager to add
+    # basic auth, then restart the
+    # app and configure the same
+    # credentials in collectd's
+    # write_http node and in
+    # Prometheus. Privacy: anyone
+    # who can read the app data
+    # folder can read web.yml,
+    # including any password hash
+    # you put in it; keep the
+    # folder private. Deleting the
+    # app data folder deletes the
+    # configuration.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # HTTP port only (9103 inside
+    # the container, the exporter's
+    # own port) at <NAS>:18692:
+    # landing page at /, collectd
+    # metrics at /metrics and the
+    # collectd write_http push
+    # endpoint at /collectd-post.
+    # There is NO authentication by
+    # default (see below) and the
+    # HTTP is unencrypted: anyone
+    # who can reach this port can
+    # read your collectd metrics
+    # and push forged metrics.
+    # Trusted LAN only, never
+    # expose it to the internet
+    # (see the .lang, disclosed in
+    # all 26 languages). This is
+    # the only published port; the
+    # UDP binary protocol port is
+    # not published.
+    ports:
+      - "18692:9103"
+    # Only the timezone and a
+    # loopback proxy bypass are
+    # set. No credential is
+    # packaged and no target is
+    # configured; collectd pushes
+    # to this app.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    # user: "0:0" is DELIBERATE for
+    # the start wrapper only, same
+    # shape as Memcached Exporter:
+    # the wrapper must seed web.yml
+    # into the TOS data folder and
+    # chown that folder to uid
+    # 65534, then it drops
+    # privileges with setpriv and
+    # the exporter itself runs as
+    # the unprivileged nobody user
+    # uid/gid 65534. No privileged
+    # mode, host networking or
+    # device access is needed
+    # (9103 is above the privileged
+    # port range). This root-start
+    # reason is disclosed in the
+    # .lang in all 26 languages and
+    # in the submission Remarks.
+    user: "0:0"
+    # No fixed default credential
+    # protects this app and none
+    # can be generated: basic auth
+    # needs a bcrypt password hash
+    # in web.yml, but the image
+    # ships no bcrypt tool, so a
+    # random password cannot be
+    # created at first start. The
+    # seeded web.yml therefore has
+    # no users and the app is
+    # UNAUTHENTICATED by default;
+    # an admin can add a bcrypt
+    # hash to web.yml to require
+    # basic auth for /metrics and
+    # /collectd-post. This is
+    # disclosed in the .lang in
+    # all 26 languages and in the
+    # submission Remarks. The
+    # exporter makes no outbound
+    # connections at all: it only
+    # accepts collectd HTTP POSTs
+    # and Prometheus scrapes. No
+    # analytics or telemetry.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data
+        if [ ! -f /data/web.yml ]; then
+          cat > /data/web.yml <<'EOF'
+        # Web server config (exporter-toolkit). No users are
+        # configured, so there is NO authentication: anyone
+        # who can reach the port can read /metrics and push
+        # forged metrics to /collectd-post. Trusted LAN
+        # only, never expose it to the internet. To
+        # require basic auth, add a bcrypt password hash
+        # (generate it outside the NAS, e.g. with
+        # htpasswd -nBC 10 "") like:
+        # basic_auth_users:
+        #   admin: "$2y$10$...."
+        # and configure the same user name and password in
+        # collectd's write_http node and in Prometheus.
+        EOF
+          chmod 600 /data/web.yml
+        fi
+        chown -R 65534:65534 /data
+        exec setpriv --reuid=65534 --regid=65534 --clear-groups /bin/collectd_exporter --web.config.file=/data/web.yml --web.listen-address=:9103 --log.level=warn
+    # Healthcheck sends a plain
+    # HTTP request to the landing
+    # page with BusyBox nc and
+    # requires an HTTP response
+    # line, so it passes both
+    # without authentication (200)
+    # and with basic auth enabled
+    # in web.yml (401), and fails
+    # when nothing listens. Proxy
+    # variables play no part in nc.
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "printf 'GET / HTTP/1.0\\r\\n\\r\\n' | nc -w 5 127.0.0.1 9103 | head -n 1 | grep -q '^HTTP/'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+x-app-meta:
+  web:
+    port: 18692
+    protocol: http
