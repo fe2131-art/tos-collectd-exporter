@@ -91,25 +91,14 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - no_proxy=127.0.0.1,localhost
-    # user: "0:0" is DELIBERATE for
-    # the start wrapper only, same
-    # shape as Memcached Exporter:
-    # the wrapper must seed web.yml
-    # into the TOS data folder and
-    # chown that folder to uid
-    # 65534, then it drops
-    # privileges with setpriv and
-    # the exporter itself runs as
-    # the unprivileged nobody user
-    # uid/gid 65534. No privileged
-    # mode, host networking or
-    # device access is needed
-    # (9103 is above the privileged
-    # port range). This root-start
-    # reason is disclosed in the
-    # .lang in all 26 languages and
-    # in the submission Remarks.
-    user: "0:0"
+    # Non-root: the container runs as the unprivileged nobody
+    # user uid/gid 65534. The start wrapper only seeds web.yml
+    # into the TOS data folder, which the installer already
+    # owns to this user, and runs the exporter as nobody with
+    # setpriv --keep-groups. No privileged mode, host
+    # networking or device access is needed (9103 is above the
+    # privileged port range).
+    user: "65534:65534"
     # No fixed default credential
     # protects this app and none
     # can be generated: basic auth
@@ -150,14 +139,14 @@ services:
         # (generate it outside the NAS, e.g. with
         # htpasswd -nBC 10 "") like:
         # basic_auth_users:
-        #   admin: "$2y$10$...."
+        #   admin: "$$2y$$10$$...."
         # and configure the same user name and password in
         # collectd's write_http node and in Prometheus.
         EOF
           chmod 600 /data/web.yml
         fi
         chown -R 65534:65534 /data
-        exec setpriv --reuid=65534 --regid=65534 --clear-groups /bin/collectd_exporter --web.config.file=/data/web.yml --web.listen-address=:9103 --log.level=warn
+        exec setpriv --reuid=65534 --regid=65534 --keep-groups /bin/collectd_exporter --web.config.file=/data/web.yml --web.listen-address=:9103 --log.level=warn
     # Healthcheck sends a plain
     # HTTP request to the landing
     # page with BusyBox nc and
